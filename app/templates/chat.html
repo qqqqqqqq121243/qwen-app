@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qwen Chat</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js">
+    </script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js">
+    </script>
+</head>
+<body>
+    <div class="app-container">
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <h1 class="logo">Qwen Chat</h1>
+                <button class="btn-new-chat" onclick="newConversation()">+ 新对话</button>
+            </div>
+
+            <div class="model-selector">
+                <label for="model-select">模型选择</label>
+                <select id="model-select" onchange="switchModel(this.value)">
+                    {% for key, label in models.items() %}
+                    <option value="{{ key }}" {% if key == default_model %}selected{% endif %}>
+                        {{ label }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="conversation-list" id="conversation-list">
+            </div>
+        </aside>
+
+        <main class="main-content">
+            <div class="chat-header" id="chat-header">
+                <span id="current-conv-title">新对话</span>
+                <div class="header-actions">
+                    <button class="btn-icon" onclick="clearMessages()" title="清空消息">🗑️</button>
+                    <button class="btn-icon" onclick="deleteConversation()" title="删除对话">❌</button>
+                </div>
+            </div>
+
+            <div class="messages-container" id="messages-container">
+                <div class="empty-state" id="empty-state">
+                    <div class="empty-icon">🤖</div>
+                    <h2>开始与 Qwen 对话</h2>
+                    <p>选择左侧的模型，在下方输入你的问题</p>
+                    <p class="empty-hint">支持文字和图片输入</p>
+                </div>
+            </div>
+
+            <div class="input-area">
+                <div class="image-preview" id="image-preview" style="display:none;">
+                    <img id="preview-img" src="" alt="preview">
+                    <button class="btn-remove-image" onclick="removeImage()">✕</button>
+                </div>
+                <div class="input-wrapper">
+                    <button class="btn-upload" onclick="document.getElementById('image-input').click()" title="上传图片">
+                        📷
+                    </button>
+                    <input type="file" id="image-input" accept="image/*" onchange="previewImage(event)" hidden>
+                    <textarea
+                    id="message-input"
+                    rows="1"
+                    placeholder="输入消息..."
+                    onkeydown="handleKeyDown(event)"
+                    ></textarea>
+                    <button class="btn-send" id="btn-send" onclick="sendMessage()">
+                        ➤
+                    </button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        let currentConvId = null;
+        let currentModel = '{{ default_model }}';
+        let isStreaming = false;
+        let currentAbortController = null;
+        let currentAssistantMsgDiv = null;
+
+        marked.setOptions({
+            breaks: true,
+            gfm: true,
+            highlight: function(code, lang) {
+                if (lang && hljs.getLanguage(lang)) {
+                    try {
+                        return hljs.highlight(code, { language: lang }).value;
+                    } catch (e) {}
+                }
+                try {
+                    return hljs.highlightAuto(code).value;
+                } catch (e) {}
+                return code;
+            }
+        });
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            await loadConversations();
+            const urlParams = new URLSearchParams(window.location.search);
+            const convId = urlParams.get('conv');
+            if (convId) {
+                await selectConversation(convId);
+            } else {
+                await newConversation();
+            }
+            autoResizeTextarea();
+        });
+
+        function autoResizeTextarea() {
+            const textarea = document.getElementById('message-input');
+            textarea.addEventListener('input', () => {
+                textarea.style.height = 'auto';
+                textarea.style.height = Math.min(textarea.scrollHeight, 200) + 'px';
+            });
+        }
+
+        async function loadConversations() {
+            try {
+                const resp = await fetch('/api/conversations');
+                const data = await resp.json();
+                const list = document.getElementById('conversation-list');
+                list.innerHTML = '';
+                for (const conv of data.conversations) {
+                    const div = document.createElement('div');
+                    div.className = 'conversation-item' + (conv.id === currentConvId ? ' active' : '');
+                    div.dataset.id = conv.id;
+                    div.innerHTML = `
+                        <div class="conv-title">${escapeHtml(conv.title)}</div>
+                        <div class="conv-model">${escapeHtml(conv.model)}</div>
+                    `;
+                    div.onclick = () => selectConversation(conv.id);
+                    list.appendChild(div);
+                }
+            } catch (e) {
+                console.error('加载对话列表失败:', e);
+            }
+        }
+
+        async function newConversation() {
+            if (isStreaming) return;
+            try {
+                const formData = new FormData();
+                formData.append('model', currentModel);
+                const resp = await fetch('/api/conversations/new', {
+                    method: 'POST',
+                    body: formData,
+                });
+                const data = await resp.json();
+                await selectConversation(data.id);
+            } catch (e) {
+                console.error('创建新对话失败:', e);
+            }
+        }
+
+        async function selectConversation(convId) {
+            if (isStreaming) return;
+            currentConvId = convId;
+            try {
+                const resp = await fetch(`/api/conversations/${convId}`);
+                const data = await resp.json();
+                document.getElementById('current-conv-title').textContent = data.title;
+                currentModel = data.model;
+                document.getElementById('model-select').value = data.model;
+
+                const container = document.getElementById('messages-container');
+                container.innerHTML = '';
+                document.getElementById('empty-state').style.display = 'none';
+
+                for (const msg of data.messages) {
+                    appendMessage(msg.role, msg.content, msg.image_data);
+                }
+
+                container.scrollTop = container.scrollHeight;
+                await loadConversations();
+            } catch (e) {
+                console.error('加载对话失败:', e);
+            }
+        }
+
+        function switchModel(model) {
+            currentModel = model;
+        }
+
+        function handleKeyDown(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        }
+
+        function previewImage(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(ev) {
+                const preview = document.getElementById('image-preview');
+                const img = document.getElementById('preview-img');
+                img.src = ev.target.result;
+                preview.style.display = 'flex';
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function removeImage() {
+            document.getElementById('image-preview').style.display = 'none';
+            document.getElementById('preview-img').src = '';
+            document.getElementById('image-input').value = '';
+        }
+
+        async function sendMessage() {
+            const input = document.getElementById('message-input');
+            const content = input.value.trim();
+            const imageInput = document.getElementById('image-input');
+            const hasImage = imageInput.files && imageInput.files.length > 0;
+
+            if (!content && !hasImage) return;
+            if (isStreaming) return;
+
+            if (!currentConvId) {
+                await newConversation();
+            }
+
+            document.getElementById('empty-state').style.display = 'none';
+
+            const formData = new FormData();
+            formData.append('conversation_id', currentConvId);
+            formData.append('content', content);
+            formData.append('model', currentModel);
+            if (hasImage) {
+                formData.append('image', imageInput.files[0]);
+            }
+
+            appendMessage('user', content, hasImage ? null : null);
+
+            if (hasImage) {
+                const reader = new FileReader();
+                reader.onload = function(ev) {
+                    const imgs = document.querySelectorAll('.message:last-child .message-image');
+                    if (imgs.length > 0) {
+                        imgs[0].src = ev.target.result;
+                    }
+                };
+                reader.readAsDataURL(imageInput.files[0]);
+            }
+
+            input.value = '';
+            input.style.height = 'auto';
+            removeImage();
+
+            isStreaming = true;
+            updateSendButton();
+
+            const assistantDiv = appendMessage('assistant', '', null);
+            const contentDiv = assistantDiv.querySelector('.message-content');
+            currentAssistantMsgDiv = contentDiv;
+
+            try {
+                const resp = await fetch('/api/chat/send', {
+                    method: 'POST',
+                    body: formData,
+                });
+
+                if (!resp.ok) {
+                    const err = await resp.json();
+                    contentDiv.innerHTML = `<div class="error-msg">错误: ${err.detail || '请求失败'}</div>`;
+                    isStreaming = false;
+                    updateSendButton();
+                    return;
+                }
+
+                const reader = resp.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+                    const lines = buffer.split('\n');
+                    buffer = lines.pop() || '';
+
+                    for (const line of lines) {
+                        if (line.startsWith('event: ')) {
+                            continue;
+                        }
+                        if (line.startsWith('data: ')) {
+                            try {
+                                const data = JSON.parse(line.slice(6));
+                                if (data.content) {
+                                    const fullText = contentDiv.textContent + data.content;
+                                    contentDiv.innerHTML = marked.parse(fullText);
+                                    contentDiv.querySelectorAll('pre code').forEach((block) => {
+                                        hljs.highlightElement(block);
+                                    });
+                                    document.getElementById('messages-container').scrollTop =
+                                        document.getElementById('messages-container').scrollHeight;
+                                }
+                            } catch (e) {}
+                        }
+                    }
+                }
+
+                await loadConversations();
+            } catch (e) {
+                contentDiv.innerHTML = `<div class="error-msg">网络错误: ${e.message}</div>`;
+            } finally {
+                isStreaming = false;
+                updateSendButton();
+                currentAssistantMsgDiv = null;
+                document.getElementById('messages-container').scrollTop =
+                    document.getElementById('messages-container').scrollHeight;
+            }
+        }
+
+        function appendMessage(role, content, imageData) {
+            const container = document.getElementById('messages-container');
+            const div = document.createElement('div');
+            div.className = `message ${role}`;
+
+            const avatar = document.createElement('div');
+            avatar.className = 'message-avatar';
+            avatar.textContent = role === 'user' ? '👤' : '🤖';
+
+            const body = document.createElement('div');
+            body.className = 'message-body';
+
+            if (imageData) {
+                const img = document.createElement('img');
+                img.className = 'message-image';
+                img.src = `data:image/jpeg;base64,${imageData}`;
+                body.appendChild(img);
+            }
+
+            const contentDiv = document.createElement('div');
+            contentDiv.className = 'message-content';
+            if (content) {
+                contentDiv.innerHTML = marked.parse(content);
+                contentDiv.querySelectorAll('pre code').forEach((block) => {
+                    hljs.highlightElement(block);
+                });
+            }
+            body.appendChild(contentDiv);
+
+            div.appendChild(avatar);
+            div.appendChild(body);
+            container.appendChild(div);
+
+            container.scrollTop = container.scrollHeight;
+            return div;
+        }
+
+        async function clearMessages() {
+            if (!currentConvId || isStreaming) return;
+            if (!confirm('确定清空当前对话的所有消息？')) return;
+            try {
+                await fetch(`/api/conversations/${currentConvId}/messages`, { method: 'DELETE' });
+                document.getElementById('messages-container').innerHTML = '';
+                document.getElementById('empty-state').style.display = 'flex';
+            } catch (e) {
+                console.error('清空消息失败:', e);
+            }
+        }
+
+        async function deleteConversation() {
+            if (!currentConvId || isStreaming) return;
+            if (!confirm('确定删除当前对话？')) return;
+            try {
+                await fetch(`/api/conversations/${currentConvId}`, { method: 'DELETE' });
+                currentConvId = null;
+                await newConversation();
+            } catch (e) {
+                console.error('删除对话失败:', e);
+            }
+        }
+
+        function updateSendButton() {
+            const btn = document.getElementById('btn-send');
+            btn.textContent = isStreaming ? '⏳' : '➤';
+            btn.disabled = isStreaming;
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>
