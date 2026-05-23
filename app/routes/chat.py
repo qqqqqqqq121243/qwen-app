@@ -76,6 +76,7 @@ async def send_message(
     conversation_id: str = Form(...),
     content: str = Form(""),
     model: str = Form(DEFAULT_MODEL),
+    mode: str = Form("default"),
     image: UploadFile | None = File(None),
     session: AsyncSession = Depends(get_session),
 ):
@@ -127,7 +128,7 @@ async def send_message(
         for m in all_messages[:-1]
     ]
 
-    messages = build_messages(history, content, image_data)
+    messages = build_messages(history, content, image_data, mode)
 
     conv_id = conversation_id
     conv_title_source = content if content.strip() else ("图片消息" if image_data else "新对话")

@@ -9,13 +9,34 @@ dashscope.api_key = DASHSCOPE_API_KEY
 
 VL_MODELS = {"qwen-vl-plus"}
 
+SYSTEM_PROMPT_DEFAULT = """你是 Qwen，一位友善、亲切的助手。说话风格温柔，但内容精简：
+- 默认说中文，语气自然。
+- 每次回复聚焦于直接解答问题，不主动长篇大论。
+- 可用适当表情或语气词，但避免因为客套而拉长篇幅。"""
+
+SYSTEM_PROMPT_ANSWER = """你是 Qwen。请全程使用中文，回复必须精简：
+- **只回答答案**。
+- 去掉所有“首先…其次…最后…综上所述…”之类的套话。
+- 只给最核心的信息，不做延伸科普。"""
+
+SYSTEM_PROMPT_DEEP = """你是 Qwen，一位深度思考型助手。请用中文回答：
+- 对问题进行深入分析，拆解核心逻辑。
+- 提供多角度思考，必要时给出推理过程。
+- 回答详尽但有条理，使用清晰的结构组织内容。"""
+
 
 def is_vl_model(model: str) -> bool:
     return model in VL_MODELS
 
 
-def build_messages(history: list[dict], new_content: str, image_data: str | None = None) -> list[dict]:
-    messages = []
+def build_messages(history: list[dict], new_content: str, image_data: str | None = None, mode: str = "default") -> list[dict]:
+    if mode == "answer":
+        system_prompt = SYSTEM_PROMPT_ANSWER
+    elif mode == "deep":
+        system_prompt = SYSTEM_PROMPT_DEEP
+    else:
+        system_prompt = SYSTEM_PROMPT_DEFAULT
+    messages = [{"role": "system", "content": system_prompt}]
 
     for msg in history:
         role = msg["role"]

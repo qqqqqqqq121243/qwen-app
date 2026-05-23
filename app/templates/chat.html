@@ -53,6 +53,11 @@
                     <span id="current-conv-title">新对话</span>
                 </div>
                 <div class="header-actions">
+                    <div class="mode-switcher" id="mode-switcher">
+                        <button class="btn-mode active" data-mode="default" onclick="switchMode('default')" title="普通模式">普通模式</button>
+                        <button class="btn-mode" data-mode="deep" onclick="switchMode('deep')" title="深度思考">深度思考</button>
+                        <button class="btn-mode" data-mode="answer" onclick="switchMode('answer')" title="答案模式">答案模式</button>
+                    </div>
                     <button class="btn-icon btn-clear" onclick="clearMessages()" title="清空消息">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>
                     </button>
@@ -108,6 +113,7 @@
         const BASE_PATH = '{{ base_path }}';
         let currentConvId = null;
         let currentModel = '{{ default_model }}';
+        let currentMode = 'default';
         let isStreaming = false;
         let accumulated = '';
         let typingIndicator = null;
@@ -183,8 +189,13 @@
                     div.className = 'conversation-item' + (conv.id === currentConvId ? ' active' : '');
                     div.dataset.id = conv.id;
                     div.innerHTML = `
-                        <div class="conv-title">${escapeHtml(conv.title)}</div>
-                        <div class="conv-model">${escapeHtml(conv.model)}</div>
+                        <div class="conv-info">
+                            <div class="conv-title">${escapeHtml(conv.title)}</div>
+                            <div class="conv-model">${escapeHtml(conv.model)}</div>
+                        </div>
+                        <button class="btn-delete-conv" onclick="event.stopPropagation(); deleteConvItem('${conv.id}')" title="删除对话">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        </button>
                     `;
                     div.onclick = () => {
                         selectConversation(conv.id);
@@ -250,6 +261,20 @@
 
         function switchModel(model) {
             currentModel = model;
+        }
+
+        function switchMode(mode) {
+            currentMode = mode;
+            const buttons = document.querySelectorAll('.btn-mode');
+            buttons.forEach(btn => {
+                if (btn.dataset.mode === mode) {
+                    btn.classList.add('active');
+                } else {
+                    btn.classList.remove('active');
+                }
+            });
+            const modeNames = { default: '普通模式', deep: '深度思考', answer: '答案模式' };
+            showToast(`已切换到「${modeNames[mode]}」`, 'success');
         }
 
         function handleKeyDown(e) {
@@ -335,6 +360,7 @@
             formData.append('conversation_id', currentConvId);
             formData.append('content', content);
             formData.append('model', currentModel);
+            formData.append('mode', currentMode);
             if (imageFile) {
                 formData.append('image', imageFile);
             }
@@ -382,7 +408,11 @@
                 const decoder = new TextDecoder();
                 let buffer = '';
                 let currentEvent = '';
+                let rawText = '';
+                let lastRenderedText = '';
 
+                // Use a DocumentFragment or plain text append during streaming
+                // Only do full markdown render at the end or on natural breaks
                 while (true) {
                     const { done, value } = await reader.read();
                     if (done) break;
@@ -399,8 +429,41 @@
                             try {
                                 const data = JSON.parse(line.slice(6));
                                 if (data.content) {
+                                    rawText += data.content;
                                     accumulated += data.content;
-                                    contentDiv.innerHTML = marked.parse(accumulated);
+                                    // During streaming: append raw text to avoid re-parsing flicker
+                                    // Only render markdown when we hit a natural break or every N chars
+                                    const shouldRender = rawText.length - lastRenderedText.length > 80 ||
+                                        rawText.endsWith('\n') ||
+                                        rawText.endsWith('.') ||
+                                        rawText.endsWith('!') ||
+                                        rawText.endsWith('?') ||
+                                        rawText.endsWith('`') ||
+                                        rawText.endsWith('>');
+
+                                    if (shouldRender) {
+                                        contentDiv.innerHTML = marked.parse(rawText);
+                                        lastRenderedText = rawText;
+                                    } else {
+                                        // Just append the new chunk as text to avoid full re-render
+                                        const span = document.createElement('span');
+                                        span.textContent = data.content;
+                                        // If contentDiv was previously markdown-rendered, we need to be careful
+                                        // So we just do periodic renders instead
+                                        if (contentDiv.childNodes.length === 0 ||
+                                            contentDiv.querySelector('pre, code, table, blockquote, ul, ol, h1, h2, h3, h4, h5, h6')) {
+                                            contentDiv.innerHTML = marked.parse(rawText);
+                                            lastRenderedText = rawText;
+                                        } else {
+                                            // Simple text append for plain text streaming
+                                            const lastNode = contentDiv.lastChild;
+                                            if (lastNode && lastNode.nodeType === Node.TEXT_NODE) {
+                                                lastNode.textContent += data.content;
+                                            } else {
+                                                contentDiv.appendChild(document.createTextNode(data.content));
+                                            }
+                                        }
+                                    }
                                     contentDiv.querySelectorAll('pre code').forEach((block) => {
                                         hljs.highlightElement(block);
                                     });
@@ -411,6 +474,12 @@
                         }
                     }
                 }
+
+                // Final render with full markdown
+                contentDiv.innerHTML = marked.parse(rawText);
+                contentDiv.querySelectorAll('pre code').forEach((block) => {
+                    hljs.highlightElement(block);
+                });
 
                 await loadConversations();
             } catch (e) {
@@ -443,11 +512,15 @@
                 const img = document.createElement('img');
                 img.className = 'message-image';
                 img.src = localImageUrl;
+                img.style.cursor = 'zoom-in';
+                img.onclick = () => openImagePreview(localImageUrl);
                 body.appendChild(img);
             } else if (imageData) {
                 const img = document.createElement('img');
                 img.className = 'message-image';
                 img.src = `data:image/jpeg;base64,${imageData}`;
+                img.style.cursor = 'zoom-in';
+                img.onclick = () => openImagePreview(`data:image/jpeg;base64,${imageData}`);
                 body.appendChild(img);
             }
 
@@ -505,6 +578,29 @@
             }
         }
 
+        async function deleteConvItem(convId) {
+            if (isStreaming) return;
+            if (!confirm('确定删除该对话？')) return;
+            try {
+                const resp = await fetch(BASE_PATH + `/api/conversations/${convId}`, { method: 'DELETE' });
+                if (!resp.ok) throw new Error('删除失败');
+                if (currentConvId === convId) {
+                    currentConvId = null;
+                    const container = document.getElementById('messages-container');
+                    const msgs = container.querySelectorAll('.message');
+                    msgs.forEach(m => m.remove());
+                    document.getElementById('empty-state').style.display = 'flex';
+                    document.getElementById('current-conv-title').textContent = '新对话';
+                    await newConversation();
+                }
+                await loadConversations();
+                showToast('对话已删除', 'success');
+            } catch (e) {
+                console.error('删除对话失败:', e);
+                showToast('删除对话失败', 'error');
+            }
+        }
+
         function updateSendButton() {
             const btn = document.getElementById('btn-send');
             btn.disabled = isStreaming;
@@ -517,6 +613,23 @@
             const div = document.createElement('div');
             div.textContent = text;
             return div.innerHTML;
+        }
+
+        // Image preview overlay
+        function openImagePreview(src) {
+            const overlay = document.createElement('div');
+            overlay.className = 'image-preview-overlay';
+            overlay.innerHTML = `
+                <div class="image-preview-backdrop" onclick="this.parentElement.remove()"></div>
+                <img class="image-preview-img" src="${src}" alt="preview">
+                <button class="image-preview-close" onclick="this.parentElement.remove()">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            `;
+            overlay.addEventListener('click', (e) => {
+                if (e.target === overlay) overlay.remove();
+            });
+            document.body.appendChild(overlay);
         }
 
         // Mobile touch gestures
