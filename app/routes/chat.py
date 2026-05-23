@@ -82,7 +82,15 @@ async def send_message(
     image_data = None
     if image and image.filename:
         image_bytes = await image.read()
+        if len(image_bytes) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="图片大小不能超过 10MB")
         image_data = base64.b64encode(image_bytes).decode("utf-8")
+
+    if not content.strip() and not image_data:
+        raise HTTPException(status_code=400, detail="请输入消息内容或上传图片")
+
+    if image_data and not is_vl_model(model):
+        model = "qwen-vl-plus"
 
     result = await session.execute(
         select(Conversation).where(Conversation.id == conversation_id)
@@ -119,29 +127,41 @@ async def send_message(
         for m in all_messages[:-1]
     ]
 
-    if not content.strip() and not image_data:
-        raise HTTPException(status_code=400, detail="请输入消息内容或上传图片")
-
     messages = build_messages(history, content, image_data)
 
+    conv_id = conversation_id
+    conv_title_source = content if content.strip() else ("图片消息" if image_data else "新对话")
+
     async def event_generator():
+        from app.models import async_session as session_factory
+
         full_response = ""
         async for chunk in stream_chat(model, messages):
             full_response += chunk
             yield {"event": "chunk", "data": json.dumps({"content": chunk})}
 
-        assistant_msg = Message(
-            conversation_id=conversation_id,
-            role="assistant",
-            content=full_response,
-        )
-        session.add(assistant_msg)
+        async with session_factory() as save_session:
+            assistant_msg = Message(
+                conversation_id=conv_id,
+                role="assistant",
+                content=full_response,
+            )
+            save_session.add(assistant_msg)
 
-        if not full_response.startswith("[错误"):
-            first_line = content[:30] + "..." if len(content) > 30 else content
-            conv.title = first_line if first_line.strip() else "新对话"
-        conv.updated_at = datetime.now(timezone.utc)
-        await session.commit()
+            if not full_response.startswith("[错误"):
+                title = conv_title_source[:30] + "..." if len(conv_title_source) > 30 else conv_title_source
+                await save_session.execute(
+                    Conversation.__table__.update()
+                    .where(Conversation.id == conv_id)
+                    .values(title=title, updated_at=datetime.now(timezone.utc))
+                )
+            else:
+                await save_session.execute(
+                    Conversation.__table__.update()
+                    .where(Conversation.id == conv_id)
+                    .values(updated_at=datetime.now(timezone.utc))
+                )
+            await save_session.commit()
 
         yield {"event": "done", "data": json.dumps({"message_id": assistant_msg.id})}
 

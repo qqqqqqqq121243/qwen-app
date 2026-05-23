@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import create_engine, Column, String, Text, DateTime, JSON, Integer
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy import Column, String, Text, DateTime, Integer
+from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncAttrs
 from app.config import DATABASE_URL
 

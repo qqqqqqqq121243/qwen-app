@@ -2,25 +2,35 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Qwen Chat</title>
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js">
-    </script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js">
-    </script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 </head>
 <body>
     <div class="app-container">
-        <aside class="sidebar">
+        <!-- Sidebar Overlay -->
+        <div class="sidebar-overlay" id="sidebar-overlay" onclick="toggleSidebar()"></div>
+
+        <!-- Sidebar -->
+        <aside class="sidebar" id="sidebar">
             <div class="sidebar-header">
-                <h1 class="logo">Qwen Chat</h1>
-                <button class="btn-new-chat" onclick="newConversation()">+ 新对话</button>
+                <div class="logo">
+                    <div class="logo-icon">Q</div>
+                    <span>Qwen Chat</span>
+                </div>
+                <button class="btn-new-chat" onclick="newConversation()">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                    新对话
+                </button>
             </div>
 
             <div class="model-selector">
-                <label for="model-select">模型选择</label>
+                <label for="model-select">模型</label>
                 <select id="model-select" onchange="switchModel(this.value)">
                     {% for key, label in models.items() %}
                     <option value="{{ key }}" {% if key == default_model %}selected{% endif %}>
@@ -30,24 +40,33 @@
                 </select>
             </div>
 
-            <div class="conversation-list" id="conversation-list">
-            </div>
+            <div class="conversation-list" id="conversation-list"></div>
         </aside>
 
+        <!-- Main Content -->
         <main class="main-content">
             <div class="chat-header" id="chat-header">
-                <span id="current-conv-title">新对话</span>
+                <div class="chat-header-left">
+                    <button class="mobile-menu-toggle" id="mobile-menu-toggle" onclick="toggleSidebar()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+                    </button>
+                    <span id="current-conv-title">新对话</span>
+                </div>
                 <div class="header-actions">
-                    <button class="btn-icon" onclick="clearMessages()" title="清空消息">🗑️</button>
-                    <button class="btn-icon" onclick="deleteConversation()" title="删除对话">❌</button>
+                    <button class="btn-icon btn-clear" onclick="clearMessages()" title="清空消息">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>
+                    </button>
+                    <button class="btn-icon btn-danger" onclick="deleteConversation()" title="删除对话">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                    </button>
                 </div>
             </div>
 
             <div class="messages-container" id="messages-container">
                 <div class="empty-state" id="empty-state">
-                    <div class="empty-icon">🤖</div>
+                    <div class="empty-icon">Q</div>
                     <h2>开始与 Qwen 对话</h2>
-                    <p>选择左侧的模型，在下方输入你的问题</p>
+                    <p>选择模型，在下方输入你的问题</p>
                     <p class="empty-hint">支持文字和图片输入</p>
                 </div>
             </div>
@@ -55,33 +74,42 @@
             <div class="input-area">
                 <div class="image-preview" id="image-preview" style="display:none;">
                     <img id="preview-img" src="" alt="preview">
-                    <button class="btn-remove-image" onclick="removeImage()">✕</button>
+                    <button class="btn-remove-image" onclick="removeImage()">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    </button>
                 </div>
                 <div class="input-wrapper">
                     <button class="btn-upload" onclick="document.getElementById('image-input').click()" title="上传图片">
-                        📷
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
+                    </button>
+                    <button class="btn-camera" onclick="document.getElementById('camera-input').click()" title="拍照">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
                     </button>
                     <input type="file" id="image-input" accept="image/*" onchange="previewImage(event)" hidden>
+                    <input type="file" id="camera-input" accept="image/*" capture="environment" onchange="previewImage(event)" hidden>
                     <textarea
-                    id="message-input"
-                    rows="1"
-                    placeholder="输入消息..."
-                    onkeydown="handleKeyDown(event)"
+                        id="message-input"
+                        rows="1"
+                        placeholder="输入消息..."
+                        onkeydown="handleKeyDown(event)"
                     ></textarea>
                     <button class="btn-send" id="btn-send" onclick="sendMessage()">
-                        ➤
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
                     </button>
                 </div>
             </div>
         </main>
     </div>
 
+    <!-- Toast Container -->
+    <div class="toast-container" id="toast-container"></div>
+
     <script>
         let currentConvId = null;
         let currentModel = '{{ default_model }}';
         let isStreaming = false;
-        let currentAbortController = null;
-        let currentAssistantMsgDiv = null;
+        let accumulated = '';
+        let typingIndicator = null;
 
         marked.setOptions({
             breaks: true,
@@ -111,6 +139,21 @@
             autoResizeTextarea();
         });
 
+        // Toast notification
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.classList.add('hiding');
+                toast.addEventListener('animationend', () => toast.remove());
+            }, 3000);
+        }
+
+        // Auto-resize textarea
         function autoResizeTextarea() {
             const textarea = document.getElementById('message-input');
             textarea.addEventListener('input', () => {
@@ -119,6 +162,15 @@
             });
         }
 
+        // Sidebar toggle with animation
+        function toggleSidebar() {
+            const sidebar = document.getElementById('sidebar');
+            const overlay = document.getElementById('sidebar-overlay');
+            sidebar.classList.toggle('open');
+            overlay.classList.toggle('show');
+        }
+
+        // Load conversations with staggered animation
         async function loadConversations() {
             try {
                 const resp = await fetch('/api/conversations');
@@ -133,11 +185,15 @@
                         <div class="conv-title">${escapeHtml(conv.title)}</div>
                         <div class="conv-model">${escapeHtml(conv.model)}</div>
                     `;
-                    div.onclick = () => selectConversation(conv.id);
+                    div.onclick = () => {
+                        selectConversation(conv.id);
+                        if (window.innerWidth <= 768) toggleSidebar();
+                    };
                     list.appendChild(div);
                 }
             } catch (e) {
                 console.error('加载对话列表失败:', e);
+                showToast('加载对话列表失败', 'error');
             }
         }
 
@@ -154,6 +210,7 @@
                 await selectConversation(data.id);
             } catch (e) {
                 console.error('创建新对话失败:', e);
+                showToast('创建新对话失败', 'error');
             }
         }
 
@@ -168,17 +225,25 @@
                 document.getElementById('model-select').value = data.model;
 
                 const container = document.getElementById('messages-container');
-                container.innerHTML = '';
-                document.getElementById('empty-state').style.display = 'none';
+                const msgs = container.querySelectorAll('.message');
+                msgs.forEach(m => m.remove());
 
-                for (const msg of data.messages) {
-                    appendMessage(msg.role, msg.content, msg.image_data);
+                const emptyState = document.getElementById('empty-state');
+
+                if (data.messages.length === 0) {
+                    emptyState.style.display = 'flex';
+                } else {
+                    emptyState.style.display = 'none';
+                    for (const msg of data.messages) {
+                        appendMessage(msg.role, msg.content, msg.image_data);
+                    }
                 }
 
                 container.scrollTop = container.scrollHeight;
                 await loadConversations();
             } catch (e) {
                 console.error('加载对话失败:', e);
+                showToast('加载对话失败', 'error');
             }
         }
 
@@ -193,9 +258,15 @@
             }
         }
 
+        // Image preview with animation
         function previewImage(e) {
             const file = e.target.files[0];
             if (!file) return;
+            if (file.size > 10 * 1024 * 1024) {
+                showToast('图片大小不能超过 10MB', 'error');
+                removeImage();
+                return;
+            }
             const reader = new FileReader();
             reader.onload = function(ev) {
                 const preview = document.getElementById('image-preview');
@@ -210,15 +281,47 @@
             document.getElementById('image-preview').style.display = 'none';
             document.getElementById('preview-img').src = '';
             document.getElementById('image-input').value = '';
+            document.getElementById('camera-input').value = '';
         }
 
+        // Create typing indicator
+        function showTypingIndicator() {
+            if (typingIndicator) return;
+            const container = document.getElementById('messages-container');
+            const div = document.createElement('div');
+            div.className = 'message assistant typing';
+            div.id = 'typing-indicator';
+            div.innerHTML = `
+                <div class="message-avatar">Q</div>
+                <div class="message-body">
+                    <div class="typing-indicator">
+                        <span></span>
+                        <span></span>
+                        <span></span>
+                    </div>
+                </div>
+            `;
+            container.appendChild(div);
+            typingIndicator = div;
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function hideTypingIndicator() {
+            if (typingIndicator) {
+                typingIndicator.remove();
+                typingIndicator = null;
+            }
+        }
+
+        // Send message with full animations
         async function sendMessage() {
             const input = document.getElementById('message-input');
             const content = input.value.trim();
             const imageInput = document.getElementById('image-input');
-            const hasImage = imageInput.files && imageInput.files.length > 0;
+            const cameraInput = document.getElementById('camera-input');
+            const imageFile = imageInput.files[0] || cameraInput.files[0] || null;
 
-            if (!content && !hasImage) return;
+            if (!content && !imageFile) return;
             if (isStreaming) return;
 
             if (!currentConvId) {
@@ -231,22 +334,16 @@
             formData.append('conversation_id', currentConvId);
             formData.append('content', content);
             formData.append('model', currentModel);
-            if (hasImage) {
-                formData.append('image', imageInput.files[0]);
+            if (imageFile) {
+                formData.append('image', imageFile);
             }
 
-            appendMessage('user', content, hasImage ? null : null);
-
-            if (hasImage) {
-                const reader = new FileReader();
-                reader.onload = function(ev) {
-                    const imgs = document.querySelectorAll('.message:last-child .message-image');
-                    if (imgs.length > 0) {
-                        imgs[0].src = ev.target.result;
-                    }
-                };
-                reader.readAsDataURL(imageInput.files[0]);
+            let previewUrl = null;
+            if (imageFile) {
+                previewUrl = document.getElementById('preview-img').src || null;
             }
+
+            appendMessage('user', content, null, previewUrl);
 
             input.value = '';
             input.style.height = 'auto';
@@ -254,16 +351,23 @@
 
             isStreaming = true;
             updateSendButton();
+            accumulated = '';
+
+            // Show typing indicator
+            showTypingIndicator();
 
             const assistantDiv = appendMessage('assistant', '', null);
             const contentDiv = assistantDiv.querySelector('.message-content');
-            currentAssistantMsgDiv = contentDiv;
+            assistantDiv.style.display = 'none';
 
             try {
                 const resp = await fetch('/api/chat/send', {
                     method: 'POST',
                     body: formData,
                 });
+
+                hideTypingIndicator();
+                assistantDiv.style.display = 'flex';
 
                 if (!resp.ok) {
                     const err = await resp.json();
@@ -276,6 +380,7 @@
                 const reader = resp.body.getReader();
                 const decoder = new TextDecoder();
                 let buffer = '';
+                let currentEvent = '';
 
                 while (true) {
                     const { done, value } = await reader.read();
@@ -287,14 +392,14 @@
 
                     for (const line of lines) {
                         if (line.startsWith('event: ')) {
-                            continue;
-                        }
-                        if (line.startsWith('data: ')) {
+                            currentEvent = line.slice(7).trim();
+                        } else if (line.startsWith('data: ')) {
+                            if (currentEvent === 'done') continue;
                             try {
                                 const data = JSON.parse(line.slice(6));
                                 if (data.content) {
-                                    const fullText = contentDiv.textContent + data.content;
-                                    contentDiv.innerHTML = marked.parse(fullText);
+                                    accumulated += data.content;
+                                    contentDiv.innerHTML = marked.parse(accumulated);
                                     contentDiv.querySelectorAll('pre code').forEach((block) => {
                                         hljs.highlightElement(block);
                                     });
@@ -308,29 +413,37 @@
 
                 await loadConversations();
             } catch (e) {
+                hideTypingIndicator();
+                assistantDiv.style.display = 'flex';
                 contentDiv.innerHTML = `<div class="error-msg">网络错误: ${e.message}</div>`;
+                showToast('网络错误，请重试', 'error');
             } finally {
                 isStreaming = false;
                 updateSendButton();
-                currentAssistantMsgDiv = null;
+                accumulated = '';
                 document.getElementById('messages-container').scrollTop =
                     document.getElementById('messages-container').scrollHeight;
             }
         }
 
-        function appendMessage(role, content, imageData) {
+        function appendMessage(role, content, imageData, localImageUrl) {
             const container = document.getElementById('messages-container');
             const div = document.createElement('div');
             div.className = `message ${role}`;
 
             const avatar = document.createElement('div');
             avatar.className = 'message-avatar';
-            avatar.textContent = role === 'user' ? '👤' : '🤖';
+            avatar.textContent = role === 'user' ? 'U' : 'Q';
 
             const body = document.createElement('div');
             body.className = 'message-body';
 
-            if (imageData) {
+            if (localImageUrl) {
+                const img = document.createElement('img');
+                img.className = 'message-image';
+                img.src = localImageUrl;
+                body.appendChild(img);
+            } else if (imageData) {
                 const img = document.createElement('img');
                 img.className = 'message-image';
                 img.src = `data:image/jpeg;base64,${imageData}`;
@@ -360,35 +473,80 @@
             if (!confirm('确定清空当前对话的所有消息？')) return;
             try {
                 await fetch(`/api/conversations/${currentConvId}/messages`, { method: 'DELETE' });
-                document.getElementById('messages-container').innerHTML = '';
+                const container = document.getElementById('messages-container');
+                const msgs = container.querySelectorAll('.message');
+                msgs.forEach(m => m.remove());
                 document.getElementById('empty-state').style.display = 'flex';
+                showToast('消息已清空', 'success');
             } catch (e) {
                 console.error('清空消息失败:', e);
+                showToast('清空消息失败', 'error');
             }
         }
 
         async function deleteConversation() {
             if (!currentConvId || isStreaming) return;
-            if (!confirm('确定删除当前对话？')) return;
+            if (!confirm('确定删除当前对话？此操作不可恢复。')) return;
             try {
-                await fetch(`/api/conversations/${currentConvId}`, { method: 'DELETE' });
+                const resp = await fetch(`/api/conversations/${currentConvId}`, { method: 'DELETE' });
+                if (!resp.ok) throw new Error('删除失败');
                 currentConvId = null;
+                const container = document.getElementById('messages-container');
+                const msgs = container.querySelectorAll('.message');
+                msgs.forEach(m => m.remove());
+                document.getElementById('empty-state').style.display = 'flex';
+                document.getElementById('current-conv-title').textContent = '新对话';
                 await newConversation();
+                showToast('对话已删除', 'success');
             } catch (e) {
                 console.error('删除对话失败:', e);
+                showToast('删除对话失败', 'error');
             }
         }
 
         function updateSendButton() {
             const btn = document.getElementById('btn-send');
-            btn.textContent = isStreaming ? '⏳' : '➤';
             btn.disabled = isStreaming;
+            btn.innerHTML = isStreaming
+                ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>'
+                : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
         }
 
         function escapeHtml(text) {
             const div = document.createElement('div');
             div.textContent = text;
             return div.innerHTML;
+        }
+
+        // Mobile touch gestures
+        let touchStartX = 0;
+        let touchEndX = 0;
+
+        document.addEventListener('touchstart', (e) => {
+            touchStartX = e.changedTouches[0].screenX;
+        }, { passive: true });
+
+        document.addEventListener('touchend', (e) => {
+            touchEndX = e.changedTouches[0].screenX;
+            handleSwipe();
+        }, { passive: true });
+
+        function handleSwipe() {
+            const sidebar = document.getElementById('sidebar');
+            const isMobile = window.innerWidth <= 768;
+            if (!isMobile) return;
+
+            const swipeThreshold = 80;
+            const diff = touchEndX - touchStartX;
+
+            // Swipe right from left edge to open sidebar
+            if (diff > swipeThreshold && touchStartX < 40 && !sidebar.classList.contains('open')) {
+                toggleSidebar();
+            }
+            // Swipe left to close sidebar
+            if (diff < -swipeThreshold && sidebar.classList.contains('open')) {
+                toggleSidebar();
+            }
         }
     </script>
 </body>
