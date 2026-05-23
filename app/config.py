@@ -18,3 +18,6 @@ DEFAULT_MODEL = "qwen-plus"
 
 HOST = "0.0.0.0"
 PORT = 8000
+
+# 部署子路径（用于反向代理，如 /qwen）
+BASE_PATH = "/qwen"

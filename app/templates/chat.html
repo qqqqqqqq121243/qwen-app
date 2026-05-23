@@ -6,7 +6,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Qwen Chat</title>
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="{{ base_path }}/static/style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
@@ -105,6 +105,7 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script>
+        const BASE_PATH = '{{ base_path }}';
         let currentConvId = null;
         let currentModel = '{{ default_model }}';
         let isStreaming = false;
@@ -173,7 +174,7 @@
         // Load conversations with staggered animation
         async function loadConversations() {
             try {
-                const resp = await fetch('/api/conversations');
+                const resp = await fetch(BASE_PATH + '/api/conversations');
                 const data = await resp.json();
                 const list = document.getElementById('conversation-list');
                 list.innerHTML = '';
@@ -202,7 +203,7 @@
             try {
                 const formData = new FormData();
                 formData.append('model', currentModel);
-                const resp = await fetch('/api/conversations/new', {
+                const resp = await fetch(BASE_PATH + '/api/conversations/new', {
                     method: 'POST',
                     body: formData,
                 });
@@ -218,7 +219,7 @@
             if (isStreaming) return;
             currentConvId = convId;
             try {
-                const resp = await fetch(`/api/conversations/${convId}`);
+                const resp = await fetch(BASE_PATH + `/api/conversations/${convId}`);
                 const data = await resp.json();
                 document.getElementById('current-conv-title').textContent = data.title;
                 currentModel = data.model;
@@ -361,7 +362,7 @@
             assistantDiv.style.display = 'none';
 
             try {
-                const resp = await fetch('/api/chat/send', {
+                const resp = await fetch(BASE_PATH + '/api/chat/send', {
                     method: 'POST',
                     body: formData,
                 });
@@ -472,7 +473,7 @@
             if (!currentConvId || isStreaming) return;
             if (!confirm('确定清空当前对话的所有消息？')) return;
             try {
-                await fetch(`/api/conversations/${currentConvId}/messages`, { method: 'DELETE' });
+                await fetch(BASE_PATH + `/api/conversations/${currentConvId}/messages`, { method: 'DELETE' });
                 const container = document.getElementById('messages-container');
                 const msgs = container.querySelectorAll('.message');
                 msgs.forEach(m => m.remove());
@@ -488,7 +489,7 @@
             if (!currentConvId || isStreaming) return;
             if (!confirm('确定删除当前对话？此操作不可恢复。')) return;
             try {
-                const resp = await fetch(`/api/conversations/${currentConvId}`, { method: 'DELETE' });
+                const resp = await fetch(BASE_PATH + `/api/conversations/${currentConvId}`, { method: 'DELETE' });
                 if (!resp.ok) throw new Error('删除失败');
                 currentConvId = null;
                 const container = document.getElementById('messages-container');
