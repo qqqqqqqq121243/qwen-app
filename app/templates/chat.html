@@ -8,6 +8,9 @@
     <title>Qwen Chat</title>
     <link rel="stylesheet" href="{{ base_path }}/static/style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 </head>
@@ -40,6 +43,14 @@
                 </select>
             </div>
 
+            <div class="select-toolbar" id="select-toolbar">
+                <span class="select-count">已选 <b id="selected-count">0</b> 项</span>
+                <div class="select-actions">
+                    <button class="btn-select-action btn-cancel-select" onclick="toggleSelectionMode()">取消</button>
+                    <button class="btn-select-action btn-confirm-delete" id="btn-confirm-delete" onclick="batchDeleteConversations()" disabled>删除</button>
+                </div>
+            </div>
+
             <div class="conversation-list" id="conversation-list"></div>
         </aside>
 
@@ -69,10 +80,12 @@
 
             <div class="messages-container" id="messages-container">
                 <div class="empty-state" id="empty-state">
-                    <div class="empty-icon">Q</div>
+                    <div class="empty-icon">
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+                    </div>
                     <h2>开始与 Qwen 对话</h2>
                     <p>选择模型，在下方输入你的问题</p>
-                    <p class="empty-hint">支持文字和图片输入</p>
+                    <p class="empty-hint">支持文字、图片和粘贴输入</p>
                 </div>
             </div>
 
@@ -117,6 +130,7 @@
         let isStreaming = false;
         let accumulated = '';
         let typingIndicator = null;
+        let isSelectionMode = false;
 
         marked.setOptions({
             breaks: true,
@@ -141,7 +155,14 @@
             if (convId) {
                 await selectConversation(convId);
             } else {
-                await newConversation();
+                // Open the most recent conversation instead of creating a new one
+                const list = document.getElementById('conversation-list');
+                const firstItem = list.querySelector('.conversation-item');
+                if (firstItem) {
+                    await selectConversation(firstItem.dataset.id);
+                } else {
+                    await newConversation();
+                }
             }
             autoResizeTextarea();
         });
@@ -167,6 +188,36 @@
                 textarea.style.height = 'auto';
                 textarea.style.height = Math.min(textarea.scrollHeight, 200) + 'px';
             });
+            // Paste image support
+            textarea.addEventListener('paste', (e) => {
+                const items = e.clipboardData && e.clipboardData.items;
+                if (!items) return;
+                for (const item of items) {
+                    if (item.type.indexOf('image') !== -1) {
+                        e.preventDefault();
+                        const blob = item.getAsFile();
+                        if (blob) {
+                            if (blob.size > 10 * 1024 * 1024) {
+                                showToast('图片大小不能超过 10MB', 'error');
+                                return;
+                            }
+                            const reader = new FileReader();
+                            reader.onload = function(ev) {
+                                const preview = document.getElementById('image-preview');
+                                const img = document.getElementById('preview-img');
+                                img.src = ev.target.result;
+                                preview.style.display = 'flex';
+                                // Set the file to the hidden input for sending
+                                const dt = new DataTransfer();
+                                dt.items.add(blob);
+                                document.getElementById('image-input').files = dt.files;
+                            };
+                            reader.readAsDataURL(blob);
+                        }
+                        break;
+                    }
+                }
+            });
         }
 
         // Sidebar toggle with animation
@@ -184,20 +235,42 @@
                 const data = await resp.json();
                 const list = document.getElementById('conversation-list');
                 list.innerHTML = '';
+
+                if (!data.conversations || data.conversations.length === 0) {
+                    list.innerHTML = `
+                        <div class="conv-list-empty">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.4"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+                            <span>暂无对话</span>
+                        </div>
+                    `;
+                    return;
+                }
+
                 for (const conv of data.conversations) {
                     const div = document.createElement('div');
-                    div.className = 'conversation-item' + (conv.id === currentConvId ? ' active' : '');
+                    div.className = 'conversation-item' + (conv.id === currentConvId ? ' active' : '') + (isSelectionMode ? ' selection-mode' : '');
                     div.dataset.id = conv.id;
                     div.innerHTML = `
+                        <input type="checkbox" class="conv-checkbox" onclick="event.stopPropagation(); updateSelectionUI();" data-id="${conv.id}">
                         <div class="conv-info">
                             <div class="conv-title">${escapeHtml(conv.title)}</div>
                             <div class="conv-model">${escapeHtml(conv.model)}</div>
                         </div>
-                        <button class="btn-delete-conv" onclick="event.stopPropagation(); deleteConvItem('${conv.id}')" title="删除对话">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                        </button>
                     `;
-                    div.onclick = () => {
+                    div.oncontextmenu = (e) => {
+                        e.preventDefault();
+                        if (!isSelectionMode) toggleSelectionMode();
+                        const cb = div.querySelector('.conv-checkbox');
+                        cb.checked = !cb.checked;
+                        updateSelectionUI();
+                    };
+                    div.onclick = (e) => {
+                        if (isSelectionMode) {
+                            const cb = div.querySelector('.conv-checkbox');
+                            cb.checked = !cb.checked;
+                            updateSelectionUI();
+                            return;
+                        }
                         selectConversation(conv.id);
                         if (window.innerWidth <= 768) toggleSidebar();
                     };
@@ -269,8 +342,10 @@
             buttons.forEach(btn => {
                 if (btn.dataset.mode === mode) {
                     btn.classList.add('active');
+                    btn.setAttribute('aria-pressed', 'true');
                 } else {
                     btn.classList.remove('active');
+                    btn.setAttribute('aria-pressed', 'false');
                 }
             });
             const modeNames = { default: '普通模式', deep: '深度思考', answer: '答案模式' };
@@ -480,6 +555,16 @@
                 contentDiv.querySelectorAll('pre code').forEach((block) => {
                     hljs.highlightElement(block);
                 });
+                // Render LaTeX math after streaming completes
+                renderMathInElement(contentDiv, {
+                    delimiters: [
+                        {left: '$$', right: '$$', display: true},
+                        {left: '$', right: '$', display: false},
+                        {left: '\\[', right: '\\]', display: true},
+                        {left: '\\(', right: '\\)', display: false}
+                    ],
+                    throwOnError: false
+                });
 
                 await loadConversations();
             } catch (e) {
@@ -531,6 +616,16 @@
                 contentDiv.querySelectorAll('pre code').forEach((block) => {
                     hljs.highlightElement(block);
                 });
+                // Render LaTeX math
+                renderMathInElement(contentDiv, {
+                    delimiters: [
+                        {left: '$$', right: '$$', display: true},
+                        {left: '$', right: '$', display: false},
+                        {left: '\\[', right: '\\]', display: true},
+                        {left: '\\(', right: '\\)', display: false}
+                    ],
+                    throwOnError: false
+                });
             }
             body.appendChild(contentDiv);
 
@@ -578,27 +673,74 @@
             }
         }
 
-        async function deleteConvItem(convId) {
-            if (isStreaming) return;
-            if (!confirm('确定删除该对话？')) return;
-            try {
-                const resp = await fetch(BASE_PATH + `/api/conversations/${convId}`, { method: 'DELETE' });
-                if (!resp.ok) throw new Error('删除失败');
-                if (currentConvId === convId) {
-                    currentConvId = null;
-                    const container = document.getElementById('messages-container');
-                    const msgs = container.querySelectorAll('.message');
-                    msgs.forEach(m => m.remove());
-                    document.getElementById('empty-state').style.display = 'flex';
-                    document.getElementById('current-conv-title').textContent = '新对话';
-                    await newConversation();
-                }
-                await loadConversations();
-                showToast('对话已删除', 'success');
-            } catch (e) {
-                console.error('删除对话失败:', e);
-                showToast('删除对话失败', 'error');
+        function toggleSelectionMode() {
+            isSelectionMode = !isSelectionMode;
+            const list = document.getElementById('conversation-list');
+            const toolbar = document.getElementById('select-toolbar');
+
+            if (isSelectionMode) {
+                toolbar.classList.add('show');
+            } else {
+                toolbar.classList.remove('show');
+                const checkboxes = list.querySelectorAll('.conv-checkbox');
+                checkboxes.forEach(cb => cb.checked = false);
             }
+
+            const items = list.querySelectorAll('.conversation-item');
+            items.forEach(item => {
+                if (isSelectionMode) {
+                    item.classList.add('selection-mode');
+                } else {
+                    item.classList.remove('selection-mode');
+                }
+            });
+
+            updateSelectionUI();
+        }
+
+        function updateSelectionUI() {
+            const list = document.getElementById('conversation-list');
+            const checked = list.querySelectorAll('.conv-checkbox:checked').length;
+            document.getElementById('selected-count').textContent = checked;
+            document.getElementById('btn-confirm-delete').disabled = checked === 0;
+        }
+
+        async function batchDeleteConversations() {
+            if (isStreaming) return;
+            const list = document.getElementById('conversation-list');
+            const checkboxes = list.querySelectorAll('.conv-checkbox:checked');
+            if (checkboxes.length === 0) return;
+
+            const ids = Array.from(checkboxes).map(cb => cb.dataset.id);
+            if (!confirm(`确定删除选中的 ${ids.length} 个对话？此操作不可恢复。`)) return;
+
+            let deletedCurrent = false;
+            for (const id of ids) {
+                try {
+                    const resp = await fetch(BASE_PATH + `/api/conversations/${id}`, { method: 'DELETE' });
+                    if (!resp.ok) throw new Error('删除失败');
+                    if (currentConvId === id || currentConvId === parseInt(id)) {
+                        deletedCurrent = true;
+                    }
+                } catch (e) {
+                    console.error('删除对话失败:', e);
+                }
+            }
+
+            if (deletedCurrent) {
+                currentConvId = null;
+                const container = document.getElementById('messages-container');
+                const msgs = container.querySelectorAll('.message');
+                msgs.forEach(m => m.remove());
+                document.getElementById('empty-state').style.display = 'flex';
+                document.getElementById('current-conv-title').textContent = '新对话';
+                await newConversation();
+            }
+
+            isSelectionMode = false;
+            document.getElementById('select-toolbar').classList.remove('show');
+            await loadConversations();
+            showToast(`已删除 ${ids.length} 个对话`, 'success');
         }
 
         function updateSendButton() {
@@ -661,6 +803,21 @@
             if (diff < -swipeThreshold && sidebar.classList.contains('open')) {
                 toggleSidebar();
             }
+        }
+
+        // Re-render math for existing messages (useful after switching conversations)
+        function renderAllMath() {
+            document.querySelectorAll('.message-content').forEach(el => {
+                renderMathInElement(el, {
+                    delimiters: [
+                        {left: '$$', right: '$$', display: true},
+                        {left: '$', right: '$', display: false},
+                        {left: '\\[', right: '\\]', display: true},
+                        {left: '\\(', right: '\\)', display: false}
+                    ],
+                    throwOnError: false
+                });
+            });
         }
     </script>
 </body>
